@@ -53,6 +53,31 @@ rm -f /boot/dtb/rockchip/rk3568-nanopi-r5s.dtb.bak_*
 rm -f /boot/initrd.img-*.new /boot/uInitrd-*.new
 rm -f /tmp/zero1-depmod.log /tmp/zero1-depmod-kmod.log /tmp/zero1-npu-depmod.log
 
+# Restore AI module binaries replaced by fnos_npu_fix.sh (core_mask wrapper).
+# 只还原“确实是包装器”的文件；如果模块已被飞牛更新成官方新版本（不再是包装器），
+# 只清理过期备份，不动模块本体，避免把官方新版本降级成旧文件。
+echo "Restoring AI module binaries..."
+for bin in \
+  /usr/trim/lib/ai_manager/com.trim.face_det/cp311/face_det.bin \
+  /usr/trim/lib/ai_manager/com.trim.img2vec/cp311/img2vec.bin \
+  /usr/trim/lib/ai_manager/com.trim.txt2vec/cp311/txt2vec.bin; do
+  [[ -f "$bin" ]] || continue
+  # 同时识别带标记的新包装器和早期无标记的旧包装器
+  if head -n 1 "$bin" 2>/dev/null | grep -q '^#!/usr/bin/python3' \
+     && grep -q -- '--rknn_core_mask' "$bin" 2>/dev/null; then
+    if [[ -f "$bin.orig" ]]; then
+      mv -f "$bin.orig" "$bin"
+      chmod 755 "$bin"
+      echo "Restored: $bin"
+    else
+      echo "WARNING: $bin 仍是包装器但 $bin.orig 缺失，请重装飞牛“AI 引擎 (RK356X)”"
+    fi
+  elif [[ -f "$bin.orig" ]]; then
+    rm -f "$bin.orig"
+    echo "Removed stale backup: $bin.orig"
+  fi
+done
+
 # Remove NPU-specific boot/module additions made by fnos_npu_fix.sh.
 if [[ -f /etc/modules-load.d/zero1-npu.conf ]]; then
   rm -f /etc/modules-load.d/zero1-npu.conf

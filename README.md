@@ -4,19 +4,11 @@
 
 修改于铁牛官方提供的驱动文件。
 
-当前版本号：`2609232006`
+当前版本号：`2612091932`
 
 最新版本：[GitHub 项目仓库](https://github.com/Kulibao/centerm_zero1_tool)
 
 仓库根目录只保留本说明文件和完整工具目录 `Zero1_tool_install/`。使用时请将该目录复制到 NAS 的 `/home/anna/Zero1_tool_install`。
-
-## Zero1_tool_fpk 飞牛应用
-
-`Zero1_tool_fpk/` 是铁牛 Zero1 Tool 的飞牛 fnOS FPK 应用版本，当前应用版本为 `1.0.1`。
-
-这个应用本身不负责安装或运行驱动修复脚本，也不会替代 SSH 版工具。安装前请先按照上面的步骤安装并运行 `Zero1_tool_install`，确保 NAS 上的网页后台服务已经启动。安装 FPK 后，可以直接从飞牛桌面打开应用，在飞牛窗口内访问 `9511` 端口的铁牛 Zero1 Tool 网页后台。
-
-FPK 应用目录中的桌面入口、应用图标和生命周期脚本只用于飞牛应用集成；原有风扇、指示灯、内核、NPU、eMMC 等功能仍由 `/home/anna/Zero1_tool_install/` 提供。
 
 ## 目录结构
 
@@ -29,7 +21,7 @@ FPK 应用目录中的桌面入口、应用图标和生命周期脚本只用于�
 - `web/`：铁牛Zero1tool 网页后台，使用 BusyBox httpd 和 Shell CGI。
 - `zero1-buzzer-test.sh`：网页蜂鸣器“一声测试”入口，不执行关机。
 - `fnos_kernel_fix.sh`：飞牛内核更新后的 DTB、initramfs 和 RK3568 GPU 驱动修复脚本。
-- `fnos_npu_fix.sh`：RK3568 NPU 修复脚本，修复完成后自动重启设备。
+- `fnos_npu_fix.sh`：RK3568 NPU 修复脚本（IOMMU 模式，支持 `--verify` 只读验证），修复完成后自动重启设备。
 - `zero1-lvm-activate.sh`：开机时在 `trim_init.service` 前主动激活 LVM 卷组，减少数据卷未及时出现导致的启动等待。
 - `zero1-lvm-activate.service`：LVM 预激活脚本的 systemd 服务。
 - `trim-init-lvm-activate.conf`：确保 `trim_init.service` 明确等待 LVM 预激活完成。
@@ -101,13 +93,19 @@ sudo bash /home/anna/Zero1_tool_install/fnos_kernel_fix.sh
 
 内核修复脚本会恢复 Zero1 的 DTB，刷新新内核的模块依赖，登记 `rkgpu_bifrost_jm` GPU 驱动，并将其加入 initramfs 和开机自动加载配置。
 
+内核修复会把启动 DTB 恢复成官方版本（NPU 关闭）。如果需要 NPU，请在每次内核修复或系统升级之后，重新运行一次 NPU 修复。
+
 NPU 修复前请先在飞牛应用商店安装“AI 引擎 (RK356X)”，然后执行：
 
 ```sh
 sudo bash /home/anna/Zero1_tool_install/fnos_npu_fix.sh
 ```
 
-NPU 修复会启用设备树节点并配置 `rknpu` 驱动开机自动加载；完成后会自动重启设备，请提前保存文件。
+NPU 修复会启用 NPU 与 IOMMU、设置 `vdd_npu` 常供电并配置 `rknpu` 开机自动加载，使 AI 引擎可以加载 174MB 以上的大模型；完成后会自动重启设备，请提前保存文件。
+
+- 默认不安装内核更新钩子：内核修复或升级内核后需要重新运行本脚本；希望自动保留可加 `--with-kernel-hook`。
+- 只想确认是否生效，可执行 `sudo bash /home/anna/Zero1_tool_install/fnos_npu_fix.sh --verify`（只读，不改文件）。
+
 
 ## 默认温控逻辑
 

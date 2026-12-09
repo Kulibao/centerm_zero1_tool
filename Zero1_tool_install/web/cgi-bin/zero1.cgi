@@ -2,9 +2,11 @@
 set -eu
 
 CONFIG=/etc/zero1-tool/fan.conf
-CURRENT_VERSION=2609232006
+CURRENT_VERSION=2612091932
+# 默认（旧版本兼容）读取 Gitee 上的同一份 update.txt
 UPDATE_MANIFEST_URL=https://gitee.com/kulibaoa/centerm_zero1_tool/raw/master/update.txt
 UPDATE_MANIFEST_GITEE_URL=https://gitee.com/kulibaoa/centerm_zero1_tool/raw/master/update.txt
+UPDATE_MANIFEST_GITHUB_URL=https://raw.githubusercontent.com/Kulibao/centerm_zero1_tool/main/update.txt
 SATA_CONFIG=/etc/zero1-tool/sata-led.conf
 BUZZER_CONFIG=/etc/zero1-tool/buzzer.conf
 EMMC_HEALTH=/etc/zero1-tool/emmc-health.json
@@ -19,6 +21,13 @@ NPU_FIX=/home/anna/Zero1_tool_install/fnos_npu_fix.sh
 NPU_FIX_PID=${KERNEL_FIX_DIR}/npu-fix.pid
 NPU_FIX_LOG=${KERNEL_FIX_DIR}/npu-fix.log
 NPU_FIX_RESULT=${KERNEL_FIX_DIR}/npu-fix.result
+# 一键更新：下载/解压目录与独立 systemd unit（避免卸载脚本停掉 httpd 时误杀更新进程）
+UPDATE_DIR=/home/anna/Zero1_tool_updata
+UPDATE_UNIT=zero1-update
+UPDATE_LOG=/var/log/zero1-tool-update.log
+UPDATE_RESULT=/var/log/zero1-tool-update.result
+UPDATE_URL_FILE=/var/log/zero1-tool-update.url
+UPDATE_BOOT=/var/log/zero1-tool-update-boot.sh
 MAC_SCRIPT=/home/anna/Zero1_tool_install/zero1-set-mac.sh
 MAC_STATE=/etc/zero1-custom-mac.conf
 MAC_CHANGE_PID=${KERNEL_FIX_DIR}/mac-change.pid
@@ -350,16 +359,28 @@ npu_fix_json() {
 version_json() {
   printf '{"current_version":"%s","manifest_url":"%s"}\n' "$CURRENT_VERSION" "$UPDATE_MANIFEST_URL"
 }
-fetch_update_manifest() {
-  manifest_url="$UPDATE_MANIFEST_URL"
-  [ "${1:-github}" = gitee ] && manifest_url="$UPDATE_MANIFEST_GITEE_URL"
+fetch_manifest_url() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 8 --max-time 20 "$manifest_url"
+    curl -fsSL --connect-timeout 8 --max-time 20 "$1"
   elif command -v wget >/dev/null 2>&1; then
-    wget -qO- --timeout=20 "$manifest_url"
+    wget -qO- --timeout=20 "$1"
   else
     return 1
   fi
+}
+fetch_update_manifest() {
+  case "${1:-gitee}" in
+    github) manifest_url="$UPDATE_MANIFEST_GITHUB_URL" ;;
+    *)      manifest_url="$UPDATE_MANIFEST_GITEE_URL" ;;
+  esac
+  if fetch_manifest_url "$manifest_url"; then
+    return 0
+  fi
+  # 两个仓库只维护同一份 update.txt：GitHub 取不到时回退 Gitee 同一份清单
+  if [ "$manifest_url" != "$UPDATE_MANIFEST_GITEE_URL" ]; then
+    fetch_manifest_url "$UPDATE_MANIFEST_GITEE_URL" && return 0
+  fi
+  return 1
 }
 update_manifest_json() {
   manifest_source="${1:-gitee}"
@@ -367,6 +388,52 @@ update_manifest_json() {
   manifest_text=$(fetch_update_manifest "$manifest_source" 2>/dev/null) || error '无法读取更新源，请检查网络连接'
   header
   printf '{"source":"%s","text":"%s"}\n' "$manifest_source" "$(printf '%s' "$manifest_text" | json_escape)"
+}
+
+# ----- 一键更新 -----
+update_running() { systemctl is-active --quiet "$UPDATE_UNIT" 2>/dev/null; }
+update_result_json() {
+  running=false
+  update_running && running=true
+  rc=null
+  [ -s "$UPDATE_RESULT" ] && rc=$(head -n 1 "$UPDATE_RESULT" 2>/dev/null || echo null)
+  text=''
+  [ -r "$UPDATE_LOG" ] && text=$(tail -n 120 "$UPDATE_LOG" | json_escape)
+  printf '{"running":%s,"exit_code":%s,"text":"%s"}\n' "$running" "$rc" "$text"
+}
+write_update_boot() {
+  cat > "$UPDATE_BOOT" << 'BOOTEOF'
+#!/bin/bash
+LOG=/var/log/zero1-tool-update.log
+RESULT=/var/log/zero1-tool-update.result
+URLFILE=/var/log/zero1-tool-update.url
+DIR=/home/anna/Zero1_tool_updata
+exec >>"$LOG" 2>&1
+echo 1 > "$RESULT"
+set -e
+echo "[update] $(date '+%F %T') 开始"
+url=$(cat "$URLFILE")
+echo "[update] 下载: $url"
+rm -rf "$DIR"
+mkdir -p "$DIR"
+cd "$DIR"
+curl -fL --connect-timeout 15 --retry 2 -o package.zip "$url"
+echo "[update] 下载完成：$(du -h package.zip | cut -f1)"
+unzip -q -o package.zip -d src
+upd=$(find src -maxdepth 3 -name update.sh -type f | head -n 1)
+if [ -z "$upd" ]; then
+  echo "[update] 错误：压缩包里没有 update.sh，已终止（系统未改动）"
+  exit 2
+fi
+echo "[update] 运行 $upd"
+bash "$upd"
+echo 0 > "$RESULT"
+cd /
+rm -rf "$DIR"
+echo "[update] 已清理 $DIR"
+echo "[update] $(date '+%F %T') 完成"
+BOOTEOF
+  chmod 755 "$UPDATE_BOOT"
 }
 
 action=$(printf '%s' "${QUERY_STRING:-}" | sed -n 's/^action=\([^&]*\).*$/\1/p')
@@ -378,6 +445,40 @@ case "$action" in
     ;;
   update_manifest)
     update_manifest_json "${source:-gitee}"
+    ;;
+  update_start)
+    [ "${REQUEST_METHOD:-}" = POST ] || error '只允许POST请求'
+    update_source="${source:-gitee}"
+    case "$update_source" in github|gitee) :;; *) error '更新源无效';; esac
+    update_running && conflict '更新正在进行中，请等待完成'
+    manifest_text=$(fetch_update_manifest "$update_source" 2>/dev/null) || error '无法读取更新清单，请检查网络'
+    update_url=$(printf '%s' "$manifest_text" | tr -d '\r' | sed -n "s/^download_url_${update_source}=//p" | head -n 1)
+    [ -n "$update_url" ] || update_url=$(printf '%s' "$manifest_text" | tr -d '\r' | sed -n 's/^download_url=//p' | head -n 1)
+    [ -n "$update_url" ] || error '更新清单中没有下载地址'
+    case "$update_url" in
+      https://github.com/*|https://*.github.com/*|https://gitee.com/*|https://*.gitee.com/*|https://*.githubusercontent.com/*|https://*.giteeusercontent.com/*) : ;;
+      *) error '下载地址不在允许的域名内' ;;
+    esac
+    case "$update_url" in
+      *[[:space:]]*) error '下载地址包含空白字符' ;;
+    esac
+    mkdir -p /var/log
+    printf '%s\n' "$update_url" > "$UPDATE_URL_FILE"
+    : > "$UPDATE_LOG"
+    : > "$UPDATE_RESULT"
+    systemctl stop "$UPDATE_UNIT" 2>/dev/null || true
+    systemctl reset-failed "$UPDATE_UNIT" 2>/dev/null || true
+    write_update_boot
+    if systemd-run --unit="$UPDATE_UNIT" --collect --no-block --property=Type=exec /bin/bash "$UPDATE_BOOT" >/dev/null 2>&1; then
+      header
+      printf '{"ok":true,"message":"更新已开始"}\n'
+    else
+      error '无法启动更新进程（systemd-run 失败）'
+    fi
+    ;;
+  update_status)
+    header
+    update_result_json
     ;;
   status)
     header
