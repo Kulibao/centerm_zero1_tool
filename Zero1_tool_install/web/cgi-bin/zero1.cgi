@@ -2,7 +2,7 @@
 set -eu
 
 CONFIG=/etc/zero1-tool/fan.conf
-CURRENT_VERSION=2612091932
+CURRENT_VERSION=2612092129
 # 默认（旧版本兼容）读取 Gitee 上的同一份 update.txt
 UPDATE_MANIFEST_URL=https://gitee.com/kulibaoa/centerm_zero1_tool/raw/master/update.txt
 UPDATE_MANIFEST_GITEE_URL=https://gitee.com/kulibaoa/centerm_zero1_tool/raw/master/update.txt

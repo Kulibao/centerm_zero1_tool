@@ -7,13 +7,13 @@
 #
 # 流程：
 #   1. 校验新包完整性（Zero1_tool_install/install_all.sh 必须存在）
-#   2. 备份旧版本目录（仅代码，便于回滚）
-#   3. 运行旧版本的 uninstall_zero1_tool.sh（非交互）
-#   4. 用新包替换 /home/anna/Zero1_tool_install
-#   5. 运行新版本的 install_all.sh（非交互）
+#   2. 运行旧版本的 uninstall_zero1_tool.sh（非交互，配置一并清除）
+#   3. 用新包替换 /home/anna/Zero1_tool_install
+#   4. 运行新版本的 install_all.sh（非交互）
+#   5. 运行 fnos_kernel_fix.sh，恢复 GPU 自动加载、DTB/符号链接钩子和 initramfs
 #
 # 注意：按设计不保留任何配置。卸载脚本会删除 /etc/zero1-tool，
-#       新版本安装后风扇、指示灯、蜂鸣器、自定义 MAC 等设置全部恢复默认。
+#       新版本安装后风扇、指示灯、蜂鸣器等设置全部恢复默认。
 #
 # 不自动重启：更新完成后由用户自行重启（DTB 变更需要重启生效）。
 # ============================================================
@@ -60,18 +60,13 @@ if [[ ! -f "$INSTALL_ROOT/uninstall_zero1_tool.sh" ]]; then
     exit 1
 fi
 
-# ----- 1. 备份旧版本目录（仅代码，便于回滚；不备份任何配置）-----
-log "[1/5] 备份旧版本目录 ..."
+# ----- 1. 卸载旧版本（非交互，跳过重启提示；配置一并清除）-----
+log "[1/5] 卸载旧版本（配置将一并清除）..."
 DIR_OWNER="$(stat -c '%u:%g' "$INSTALL_ROOT")"
-cp -a "$INSTALL_ROOT" "${INSTALL_ROOT}.bak_${STAMP}"
-log "  已备份到 ${INSTALL_ROOT}.bak_${STAMP}"
-
-# ----- 2. 卸载旧版本（非交互，跳过重启提示）-----
-log "[2/5] 卸载旧版本（配置将一并清除）..."
 printf 'N\n' | bash "$INSTALL_ROOT/uninstall_zero1_tool.sh"
 
-# ----- 3. 替换为新版本 -----
-log "[3/5] 安装新版本文件 ..."
+# ----- 2. 替换为新版本 -----
+log "[2/5] 安装新版本文件 ..."
 TMP_DIR="${INSTALL_ROOT}.new_${STAMP}"
 rm -rf "$TMP_DIR"
 cp -a "$PKG" "$TMP_DIR"
@@ -81,16 +76,25 @@ chown -R "$DIR_OWNER" "$INSTALL_ROOT"
 chmod 755 "$INSTALL_ROOT"/*.sh 2>/dev/null || true
 log "  已替换为 $INSTALL_ROOT"
 
-# ----- 4. 运行新版本安装脚本（非交互）-----
-log "[4/5] 运行新版本安装脚本 ..."
+# ----- 3. 运行新版本安装脚本（非交互）-----
+log "[3/5] 运行新版本安装脚本 ..."
 printf 'N\n' | bash "$INSTALL_ROOT/install_all.sh"
+
+# ----- 4. 恢复内核侧修复（GPU 自动加载、DTB/符号链接钩子、initramfs）-----
+# 卸载脚本会删除 zero1-gpu.conf 与 10/11/12 三个内核钩子，install_all 不负责重建，
+# 所以更新后必须补跑一次内核修复，否则重启后 GPU 可能不自动加载、内核升级也不再自动修 DTB。
+log "[4/5] 恢复内核侧修复（GPU/钩子/initramfs，可能需要几分钟）..."
+if printf 'N\n' | bash "$INSTALL_ROOT/fnos_kernel_fix.sh"; then
+    log "  内核修复完成"
+else
+    log "  警告: fnos_kernel_fix.sh 返回非 0，请手动检查"
+fi
 
 # ----- 5. 完成 -----
 log "[5/5] 完成"
 log "=============================================="
 log " 更新完成：${NEW_VERSION:-未知版本}"
-log " 旧版本代码备份：${INSTALL_ROOT}.bak_${STAMP}"
-log " 所有配置已恢复默认（风扇/指示灯/蜂鸣器/MAC 等）"
+log " 所有配置已恢复默认（风扇/指示灯/蜂鸣器等）"
 log " 请重启设备使 DTB 变更生效：sudo reboot"
 log " 如需 NPU：重启后运行 sudo bash ${INSTALL_ROOT}/fnos_npu_fix.sh"
 log "=============================================="

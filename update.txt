@@ -1,5 +1,5 @@
 # Zero1 Tool update manifest
-latest_version=2612091932
-download_url=https://gitee.com/Kulibaoa/centerm_zero1_tool/releases/download/Zero1_tool_2612091932/Zero1_tool_2612091932.zip
-download_url_gitee=https://gitee.com/Kulibaoa/centerm_zero1_tool/releases/download/Zero1_tool_2612091932/Zero1_tool_2612091932.zip
-download_url_github=https://github.com/Kulibao/centerm_zero1_tool/releases/download/Zero1_tool_2612091932/Zero1_tool_2612091932.zip
+latest_version=2612092129
+download_url=https://gitee.com/Kulibaoa/centerm_zero1_tool/releases/download/Zero1_tool_2612092129/Zero1_tool_2612092129.zip
+download_url_gitee=https://gitee.com/Kulibaoa/centerm_zero1_tool/releases/download/Zero1_tool_2612092129/Zero1_tool_2612092129.zip
+download_url_github=https://github.com/Kulibao/centerm_zero1_tool/releases/download/Zero1_tool_2612092129/Zero1_tool_2612092129.zip
